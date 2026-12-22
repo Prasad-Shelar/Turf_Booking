@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, permissions
@@ -83,3 +83,40 @@ class CancelBookingView(APIView):
     def post(self, request, pk):
         booking = get_object_or_404(Booking, pk=pk, customer=request.user)
         return Response(BookingSerializer(cancel_booking(booking)).data)
+
+
+class IsOwner(permissions.IsAuthenticated):
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and request.user.role == "owner"
+
+
+class OwnerDashboardView(APIView):
+    """Bookings and earnings for the logged-in owner's turfs."""
+
+    permission_classes = [IsOwner]
+
+    def get(self, request):
+        confirmed = Q(slots__bookings__status="confirmed")
+        cancelled = Q(slots__bookings__status="cancelled")
+        # One query with totals per turf, instead of one query for each turf.
+        turfs = (Turf.objects.filter(owner=request.user)
+                 .annotate(confirmed_bookings=Count("slots__bookings", filter=confirmed),
+                           cancelled_bookings=Count("slots__bookings", filter=cancelled),
+                           earnings=Sum("slots__price", filter=confirmed))
+                 .order_by("id"))
+        rows = [{"id": t.id, "name": t.name,
+                 "confirmed_bookings": t.confirmed_bookings,
+                 "cancelled_bookings": t.cancelled_bookings,
+                 "earnings": t.earnings or 0} for t in turfs]
+        upcoming = (Booking.objects
+                    .filter(slot__turf__owner=request.user, status="confirmed",
+                            slot__date__gte=timezone.localdate())
+                    .select_related("customer", "slot__turf")
+                    .order_by("slot__date", "slot__start_time"))
+        return Response({
+            "total_earnings": sum(r["earnings"] for r in rows),
+            "turfs": rows,
+            "upcoming_bookings": [{"id": b.id, "turf": b.slot.turf.name,
+                                   "customer": b.customer.username, "date": b.slot.date,
+                                   "start_time": b.slot.start_time} for b in upcoming],
+        })
