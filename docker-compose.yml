@@ -1,0 +1,23 @@
+# Local use only: these passwords are not for production.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: turf
+      POSTGRES_USER: turf
+      POSTGRES_PASSWORD: turf
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U turf -d turf"]
+      interval: 3s
+      retries: 10
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgres://turf:turf@db:5432/turf
+      SECRET_KEY: local-docker-key-change-for-production-0000000
+      DEBUG: "0"
+    depends_on:
+      db:
+        condition: service_healthy
